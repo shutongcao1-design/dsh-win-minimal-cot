@@ -483,8 +483,8 @@ describe('tool-web registration', () => {
     const { fiber, ctx } = await mountTools()
     const prompt = await ctx.systemPrompt.assemble()
     const text = prompt.sections.map(s => s.text).join('\n')
-    expect(text).toContain('Use the web_search tool to discover current information on the web. It returns an optional answer plus a list of source URLs. Follow up with web_fetch when you need the full content of a specific result, and cite the relevant URLs as markdown links.')
-    expect(text).toContain('Use the web_fetch tool to retrieve the content of a specific HTTP(S) URL')
+    expect(text).toContain('Use the web_search tool to find current web information. It returns an optional answer plus source URLs. Follow up with web_fetch for a result\'s full content, and cite URLs as markdown links.')
+    expect(text).toContain('Use the web_fetch tool to retrieve a specific HTTP(S) URL\'s content')
     await fiber.dispose()
   })
 

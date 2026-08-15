@@ -118,7 +118,7 @@ describe('web-app runtime glue', () => {
     expect(log).not.toHaveBeenCalled()
     const assembly = await ctx.systemPrompt.assemble()
     expect(assembly.sections.find(entry => entry.name === 'app:web-surface')?.text)
-      .toContain('rebuilding the affected Web artifacts')
+      .toContain('rebuilding the Web artifacts')
     await ctx.fiber.dispose()
   })
 

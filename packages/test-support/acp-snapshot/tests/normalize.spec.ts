@@ -354,6 +354,21 @@ describe('normalizeSessionLog', () => {
       .toContain(String.raw`{{cwd}}\\nested\\proof.txt`)
   })
 
+  it('scrubs a JSON-escaped Windows cwd embedded inside a tool-result string', () => {
+    const windowsCtx: NormalizeContext = { sessionIds: [], cwd: String.raw`C:\Users\runner\AppData\Local\Temp\acp-snap-cwd-abc123` }
+    const embedded = JSON.stringify({
+      path: `${windowsCtx.cwd}\\nested\\task.txt`,
+      offset: 1,
+    })
+    const ev = JSON.stringify({
+      type: 'tool/result', seq: 2, time: 5,
+      data: { content: [{ type: 'text', text: embedded }] },
+    })
+    const out = normalizeSessionLog(`${header({ cwd: windowsCtx.cwd })}\n${ev}\n`, windowsCtx)
+    expect(out).toContain('{{cwd}}/nested/task.txt')
+    expect(out).not.toContain(String.raw`C:\Users\runner`)
+  })
+
   it('scrubs the session id in the header', () => {
     const out = normalizeSessionLog(`${header({ id: ctx.sessionIds[0] })}\n`, ctx)
     expect(out).toContain('{{sessionId}}')

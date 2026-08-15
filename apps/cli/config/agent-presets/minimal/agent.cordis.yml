@@ -3,7 +3,12 @@
 # The persona is the complete system prompt, so global identity, Web orientation,
 # tool guidance, and later assembly listeners cannot add prompt text. Runtime
 # context snapshots are suppressed for this preset, and the model composes only
-# persistent `bash` and `str_replace_editor`. Context compaction is absent.
+# one shell tool plus `str_replace_editor`. Context compaction is absent.
+#
+# The shell tool is the persistent `bash` PTY stack on POSIX. That backend does
+# not support win32, so its rows are gated like `tool-bash`/`tool-pwsh` in the
+# other presets, and Windows sessions fall back to the standard piped `pwsh`
+# tool. Exactly one shell tool is enabled per platform.
 
 - id: persona
   name: '@deepseek-ai/dsh-persona'
@@ -15,6 +20,7 @@
 # The PTY registry is an agent-owned service, so it lives in an entry-local
 # realm. The backend still consumes the host sandbox policy and subprocess
 # implementation, while the tool registers into this agent's scoped catalog.
+# `terminal-bash` and `persistent-bash` below are win32-gated; the piped pwsh fallback follows this group.
 - id: persistent-shell
   name: cordis:group
   group: true
@@ -26,11 +32,13 @@
 
     - id: terminal-bash
       name: '@deepseek-ai/dsh-terminal-bash'
+      disabled: !!js process.platform === 'win32'
       config:
         timeoutMs: 300000
 
     - id: persistent-bash
       name: '@deepseek-ai/dsh-tool-bash-persistent'
+      disabled: !!js process.platform === 'win32'
       config:
         timeoutMs: 300000
         description: |-
@@ -42,6 +50,15 @@
           * To inspect a particular line range of a file, e.g. lines 10-25, try 'sed -n 10,25p /path/to/the/file'.
           * Please avoid commands that may produce a very large amount of output.
           * Please run long lived commands in the background, e.g. 'sleep 10 &' or start a server in the background.
+
+# The win32 fallback for the disabled PTY stack above. Like `standard`/`code`,
+# minimal keeps exactly one shell tool per platform. Background execution stays
+# off because this preset deliberately ships no `job_*` controls.
+- id: tool-pwsh
+  name: '@deepseek-ai/dsh-tool-pwsh'
+  disabled: !!js process.platform !== 'win32'
+  config:
+    enableRunInBackground: false
 
 # The bare local filesystem shadows the host's sandboxed provider only for this
 # preset. The editor shares that realm and requires absolute paths.

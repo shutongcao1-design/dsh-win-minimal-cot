@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { FsVersion } from '@deepseek-ai/dsh-fs'
+import { FsError, FsVersion } from '@deepseek-ai/dsh-fs'
 import { CallId } from '@deepseek-ai/dsh-llm'
 import { Session, SessionId } from '@deepseek-ai/dsh-session'
 import AgentRegistry, { Inbox } from '@deepseek-ai/dsh-agent'
@@ -285,6 +285,24 @@ describe('tool-str-replace-editor', () => {
       path: join(clipped.root, 'large.txt'),
     })))
       .toContain('<response clipped>')
+  })
+
+  it('keeps a parent directory view when one nested directory cannot be listed', async () => {
+    const { ctx, root, owner } = await setup()
+    await mkdir(join(root, 'dir', 'blocked'), { recursive: true })
+    await writeFile(join(root, 'dir', 'visible.txt'), 'ok')
+    const listDir = ctx.fs.listDir.bind(ctx.fs)
+    const blockedPath = join(root, 'dir', 'blocked')
+    ctx.fs.listDir = async (target, signal) => {
+      if (target.displayPath === blockedPath) throw new FsError(`cannot list "${blockedPath}": permission denied`, 'FS_PERMISSION_DENIED')
+      return listDir(target, signal)
+    }
+
+    const result = await call(ctx, owner, { command: 'view', path: join(root, 'dir') })
+    expect(result.isError).toBe(false)
+    const listing = text(result)
+    expect(listing).toContain(`d\t${blockedPath}`)
+    expect(listing).toContain(join('dir', 'visible.txt'))
   })
 
   it('matches canonical empty-line, range, and end-insert behavior', async () => {

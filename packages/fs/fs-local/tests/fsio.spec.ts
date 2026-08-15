@@ -27,6 +27,28 @@ import type { LocalTarget } from '../src/fsio.ts'
 import { copyFileDaclWin32, readFileDaclWin32 } from '../src/win32.ts'
 import { FsError, FsTargetKey } from '@deepseek-ai/dsh-fs'
 
+/**
+ * Windows only allows ordinary users to create real symlinks when Developer
+ * Mode is enabled (or the process is elevated). The symlink tests below are
+ * filesystem-semantics tests, not environment tests, so they self-skip when
+ * the platform denies symlink creation.
+ */
+const canCreateSymlinks = process.platform !== 'win32' || await (async () => {
+  const probeDir = await mkdtemp(join(tmpdir(), 'dsh-fsio-symlink-'))
+  try {
+    await writeFile(join(probeDir, 'target'), '')
+    await symlink(join(probeDir, 'target'), join(probeDir, 'link'))
+    return true
+  } catch (error: unknown) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'EPERM' || code === 'EACCES' || code === 'ENOTSUP') return false
+    throw error
+  } finally {
+    await rm(probeDir, { recursive: true, force: true })
+  }
+})()
+const symlinkIt = it.runIf(canCreateSymlinks)
+
 let dir: string
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'dsh-fsio-'))
@@ -57,7 +79,7 @@ describe('resolveLocalTarget', () => {
     expect(target.targetKey).toBe(join(await realpath(dir), 'missing.txt'))
   })
 
-  it('two paths to the same file via a symlink share one targetKey', async () => {
+  symlinkIt('two paths to the same file via a symlink share one targetKey', async () => {
     const real = join(dir, 'real.txt')
     await writeFile(real, 'hi')
     const link = join(dir, 'link.txt')
@@ -73,7 +95,7 @@ describe('resolveLocalTarget', () => {
     expect(target.targetKey).toBe(join(await realpath(dir), 'no-such-dir', 'child.txt'))
   })
 
-  it('keeps the key stable across create when an ancestor is a symlink', async () => {
+  symlinkIt('keeps the key stable across create when an ancestor is a symlink', async () => {
     // A symlinked workspace root with a not-yet-created subdirectory: the
     // pre-create key (via the symlink, missing parent) must equal the
     // post-create key (file exists, realpathed) so observed-state survives.
@@ -150,7 +172,7 @@ describe('probe', () => {
 })
 
 describe('probeNoFollow', () => {
-  it('reports symlinks without following them', async () => {
+  symlinkIt('reports symlinks without following them', async () => {
     const real = join(dir, 'real.txt')
     const link = join(dir, 'link.txt')
     await writeFile(real, 'hi')
@@ -171,7 +193,7 @@ describe('probeNoFollow', () => {
 })
 
 describe('listDirectory', () => {
-  it('lists direct children in stable order without reading content', async () => {
+  symlinkIt('lists direct children in stable order without reading content', async () => {
     const root = join(dir, 'skills')
     await mkdir(join(root, 'dir-skill'), { recursive: true })
     await writeFile(join(root, 'zeta.md'), 'zeta')
@@ -191,7 +213,7 @@ describe('listDirectory', () => {
     expect(entries.find(entry => entry.name === 'dir-skill')?.size).toBeUndefined()
   })
 
-  it('derives child target keys from the listed parent identity', async () => {
+  symlinkIt('derives child target keys from the listed parent identity', async () => {
     const realOne = join(dir, 'real-one')
     const realTwo = join(dir, 'real-two')
     const link = join(dir, 'link')
@@ -240,13 +262,13 @@ describe('listDirectory', () => {
     }
   })
 
-  it('translates preflight metadata IO failures into FS_IO_ERROR', async () => {
+  symlinkIt('translates preflight metadata IO failures into FS_IO_ERROR', async () => {
     const loop = join(dir, 'loop')
     await symlink(loop, loop)
     await expect(listDirectory(localTarget(loop))).rejects.toMatchObject({ code: 'FS_IO_ERROR' })
   })
 
-  it('translates child resolution failures into structured listing errors', async () => {
+  symlinkIt('translates child resolution failures into structured listing errors', async () => {
     const root = join(dir, 'listed')
     await mkdir(root)
     const loop = join(root, 'loop')
@@ -254,7 +276,7 @@ describe('listDirectory', () => {
     await expect(listDirectory(localTarget(root))).rejects.toMatchObject({ code: 'FS_IO_ERROR' })
   })
 
-  it('translates child permission failures into FS_PERMISSION_DENIED', async () => {
+  symlinkIt('keeps a permission-denied child from aborting the parent listing', async () => {
     const root = join(dir, 'listed')
     const protectedRoot = join(dir, 'protected')
     const secret = join(protectedRoot, 'secret')
@@ -264,6 +286,11 @@ describe('listDirectory', () => {
     await chmod(protectedRoot, 0o000)
     try {
       const error = await listDirectory(localTarget(root)).then(() => undefined, (caught: unknown) => caught)
+      const entries = await listDirectory(localTarget(root))
+      const secretEntry = entries.find(entry => entry.name === 'secret-link')
+      expect(secretEntry).toBeDefined()
+      expect(secretEntry?.type === 'other' || secretEntry?.type === 'directory').toBe(true)
+      expect(secretEntry?.target.displayPath).toBe(join(root, 'secret-link'))
       // Root-like environments may still resolve through mode-000 directories.
       if (error === undefined) return
       expect(error).toBeInstanceOf(FsError)

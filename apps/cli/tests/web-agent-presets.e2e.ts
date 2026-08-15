@@ -7,13 +7,14 @@ import { Context } from '@deepseek-ai/cordis'
 import { boot, healProfilesModuleFallback, loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
 import { provideCmdline } from '@deepseek-ai/dsh-cmdline'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import { assembleContextFor } from '@deepseek-ai/dsh-agent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { PatchOptions } from '@deepseek-ai/cordis-plugin-include'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { settingsNamespace } from '@deepseek-ai/dsh-settings'
 import { resolveSessionPreset, SETTINGS_NAMESPACE } from '@deepseek-ai/dsh-agent-presets'
 import { applyChildComposition, childSessionMeta } from '@deepseek-ai/dsh-subagent'
-import { CallId } from '@deepseek-ai/dsh-llm'
+import { CallId, createAssistantMessage } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-compaction-basic'
 import type {} from '@deepseek-ai/dsh-skill'
 import type {} from '@deepseek-ai/dsh-tools'
@@ -30,6 +31,8 @@ const WEB_PATCH = join(REPO_ROOT, 'packages/bundle/web-app/cordis.patch.yml')
 const INSTALL_ANCHOR = join(REPO_ROOT, 'apps/cli/package.json')
 const EXAMPLES_INSTALL_ANCHOR = join(REPO_ROOT, 'examples/package.json')
 const MINIMAL_PROMPT = 'You are a helpful software engineer assistant.'
+const SHELL_TOOL = process.platform === 'win32' ? 'pwsh' : 'bash'
+const MINIMAL_TOOLS = [SHELL_TOOL, 'str_replace_editor']
 const MINIMAL_BASH_DESCRIPTION = `Run commands in a bash shell
 * When invoking this tool, the contents of the "command" parameter does NOT need to be XML-escaped.
 * You don't have access to the internet via this tool.
@@ -38,6 +41,10 @@ const MINIMAL_BASH_DESCRIPTION = `Run commands in a bash shell
 * To inspect a particular line range of a file, e.g. lines 10-25, try 'sed -n 10,25p /path/to/the/file'.
 * Please avoid commands that may produce a very large amount of output.
 * Please run long lived commands in the background, e.g. 'sleep 10 &' or start a server in the background.`
+
+// Windows maps `chmod` to the read-only attribute and reports synthetic stat mode
+// bits, so POSIX mode assertions are skipped there.
+const posixModes = process.platform !== 'win32'
 
 /**
  * Boot the shipped Web composition, minus the rows that would bind a port,
@@ -128,6 +135,24 @@ async function bootWeb(
 const toolNames = (ctx: Context, agent?: Agent): string[] =>
   ctx.tools.schemas(agent).map(schema => schema.name).sort()
 
+
+/** Append a minimal valid assistant reply so bootstrap plugins observe promotion. */
+function recordPromotionReply(agent: Agent): void {
+  const session = agent.session
+  session.append('turn/start', { turn: 1 })
+  session.append('step/start', { turn: 1, step: 1 })
+  session.append('assistant/message', {
+    turn: 1,
+    step: 1,
+    message: createAssistantMessage({
+      content: [{ type: 'text', text: 'bootstrap promotion reply' }],
+      source: { provider: 'test', model: 'test' },
+    }),
+  }, { surfaceOp: 'append' })
+  session.append('step/end', { turn: 1, step: 1 })
+  session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+}
+
 function enablePresetTool(composition: string, id: string): string {
   const row = `    - id: ${id}\n`
   const start = composition.indexOf(row)
@@ -184,10 +209,10 @@ describe('the shipped Web composition', () => {
     }
   })
 
-  it('supplies both shipped presets, and only those, from the system root', async () => {
+  it('supplies every shipped preset, and only those, from the system root', async () => {
     const listed = await ctx.agentPresets.list()
 
-    expect(listed.map(preset => preset.id).sort()).toEqual(['code', 'cordis', 'minimal', 'standard'])
+    expect(listed.map(preset => preset.id).sort()).toEqual(['anchored-standard', 'code', 'cordis', 'minimal', 'standard', 'web-anchored-standard', 'zero-anchored-standard'])
     expect(listed.every(preset => preset.trust === 'system')).toBe(true)
     expect(ctx.agentPresets.defaultId).toBe('standard')
   })
@@ -203,12 +228,18 @@ describe('the shipped Web composition', () => {
       // layer mounts cleanly and simply contributes nothing. `glob`/`grep` are
       // excluded for the reason the TUI composition e2e excludes them — they
       // depend on ripgrep being present on the machine.
-      expect(toolNames(ctx, handle.agent).filter(name => name !== 'glob' && name !== 'grep')).toEqual([
-        'ask_user_question', 'bash', 'create_goal', 'edit', 'exit_plan_mode',
-        'get_goal', 'interrupt_agent', 'job_kill', 'job_list', 'job_output', 'list_agents', 'ralph', 'read', 'read_image', 'send_message', 'skill',
-        'subagent', 'subagent_fork', 'todo_write', 'update_goal', 'web_search',
-        'workflow', 'write',
-      ])
+      if (process.platform !== 'win32') {
+        expect(toolNames(ctx, handle.agent).filter(name => name !== 'glob' && name !== 'grep')).toEqual([
+          'ask_user_question', SHELL_TOOL, 'create_goal', 'edit', 'exit_plan_mode',
+          'get_goal', 'interrupt_agent', 'job_kill', 'job_list', 'job_output', 'list_agents', 'ralph', 'read', 'read_image', 'send_message', 'skill',
+          'subagent', 'subagent_fork', 'todo_write', 'update_goal', 'web_search',
+          'workflow', 'write',
+        ])
+      }
+      if (process.platform === 'win32') {
+        expect(toolNames(ctx, handle.agent).filter(name => name !== 'glob' && name !== 'grep')).toContain('pwsh')
+        expect(toolNames(ctx, handle.agent)).not.toContain('bash')
+      }
     } finally {
       await handle.dispose()
     }
@@ -224,8 +255,11 @@ describe('the shipped Web composition', () => {
       expect(assembly.sections).toEqual([
         { name: 'deployment:persona', text: MINIMAL_PROMPT },
       ])
-      expect(assembly.tools.map(tool => tool.name)).toEqual(['bash', 'str_replace_editor'])
-      expect(assembly.tools.find(tool => tool.name === 'bash')?.description).toBe(MINIMAL_BASH_DESCRIPTION)
+      expect(assembly.tools.map(tool => tool.name)).toEqual(MINIMAL_TOOLS)
+      expect(assembly.tools.find(tool => tool.name === 'bash')?.description).toBe(SHELL_TOOL === 'bash' ? MINIMAL_BASH_DESCRIPTION : undefined)
+      if (SHELL_TOOL === 'pwsh') {
+        expect(assembly.tools.find(tool => tool.name === 'pwsh')?.description).toContain('PowerShell')
+      }
       expect(JSON.stringify(assembly.tools.find(tool => tool.name === 'str_replace_editor')?.parameters))
         .toContain('Absolute path')
       expect(ctx.agentPresets.serviceFor(handle.agent, 'compaction')).toBeUndefined()
@@ -235,6 +269,63 @@ describe('the shipped Web composition', () => {
     }
   })
 
+
+  it('anchored-standard bootstraps shell+read and promotes on a durable reply', async () => {
+    const handle = await ctx.agents.create({
+      sessionId: SessionId('preset-anchored-standard'),
+      setup: agentCtx => ctx.agentPresets.mount(agentCtx, 'anchored-standard').then(() => undefined),
+    })
+    try {
+      const assembly = await ctx.systemPrompt.assemble(assembleContextFor(handle.agent))
+      expect(assembly.sections).toEqual([{ name: 'deployment:persona', text: MINIMAL_PROMPT }])
+      expect(assembly.tools.map(tool => tool.name)).toEqual([SHELL_TOOL, 'read'])
+      // The executable registry stays complete; only the first model-facing
+      // catalog is narrowed.
+      expect(toolNames(ctx, handle.agent).length).toBeGreaterThan(10)
+
+      recordPromotionReply(handle.agent)
+      const promoted = await ctx.systemPrompt.assemble(assembleContextFor(handle.agent))
+      expect(promoted.tools.map(tool => tool.name))
+        .toEqual(expect.arrayContaining(['edit', 'read', 'web_search', 'write']))
+    } finally {
+      await handle.dispose()
+    }
+  })
+
+  it('web-anchored-standard exposes web_search during the bootstrap anchor', async () => {
+    const handle = await ctx.agents.create({
+      sessionId: SessionId('preset-web-anchored-standard'),
+      setup: agentCtx => ctx.agentPresets.mount(agentCtx, 'web-anchored-standard').then(() => undefined),
+    })
+    try {
+      const assembly = await ctx.systemPrompt.assemble(assembleContextFor(handle.agent))
+      expect(assembly.sections).toEqual([{ name: 'deployment:persona', text: MINIMAL_PROMPT }])
+      expect(assembly.tools.map(tool => tool.name)).toEqual([SHELL_TOOL, 'read', 'web_search'])
+      expect(toolNames(ctx, handle.agent)).toContain('web_search')
+    } finally {
+      await handle.dispose()
+    }
+  })
+
+  it('zero-anchored-standard starts with an empty catalog and promotes on a durable reply', async () => {
+    const handle = await ctx.agents.create({
+      sessionId: SessionId('preset-zero-anchored-standard'),
+      setup: agentCtx => ctx.agentPresets.mount(agentCtx, 'zero-anchored-standard').then(() => undefined),
+    })
+    try {
+      const assembly = await ctx.systemPrompt.assemble(assembleContextFor(handle.agent))
+      expect(assembly.sections).toEqual([{ name: 'deployment:persona', text: MINIMAL_PROMPT }])
+      expect(assembly.tools).toEqual([])
+      expect(toolNames(ctx, handle.agent).length).toBeGreaterThan(10)
+
+      recordPromotionReply(handle.agent)
+      const promoted = await ctx.systemPrompt.assemble(assembleContextFor(handle.agent))
+      expect(promoted.tools.map(tool => tool.name))
+        .toEqual(expect.arrayContaining(['edit', 'read', 'web_search', 'write']))
+    } finally {
+      await handle.dispose()
+    }
+  })
   it('keeps two differently composed sessions independent', async () => {
     const full = await ctx.agents.create({
       sessionId: SessionId('preset-both-full'),
@@ -245,7 +336,7 @@ describe('the shipped Web composition', () => {
       setup: agentCtx => ctx.agentPresets.mount(agentCtx, 'minimal').then(() => undefined),
     })
     try {
-      expect(toolNames(ctx, minimal.agent)).toEqual(['bash', 'str_replace_editor'])
+      expect(toolNames(ctx, minimal.agent)).toEqual(MINIMAL_TOOLS)
       expect(toolNames(ctx, full.agent).length).toBeGreaterThan(10)
 
       await minimal.dispose()
@@ -271,7 +362,7 @@ describe('the shipped Web composition', () => {
         'cordis_define', 'cordis_run', 'cordis_stop', 'cordis_undefine',
       ]))
       // And it keeps the standard agent's own tools rather than replacing them.
-      expect(tools).toEqual(expect.arrayContaining(['bash', 'read', 'edit', 'skill']))
+      expect(tools).toEqual(expect.arrayContaining([SHELL_TOOL, 'read', 'edit', 'skill']))
       expect(tools).not.toContain('str_replace_editor')
 
       // The preset's own authoring skill registers into ITS layer of the host
@@ -307,7 +398,7 @@ describe('the shipped Web composition', () => {
       // The presentation is this agent's alone: the deployment default is
       // native, and the session composed from `standard` still sees it.
       const nativeAssembly = await ctx.systemPrompt.assemble({ scope: native.agent })
-      expect(nativeAssembly.tools.map(tool => tool.name)).toContain('bash')
+      expect(nativeAssembly.tools.map(tool => tool.name)).toContain(SHELL_TOOL)
       expect(nativeAssembly.tools.map(tool => tool.name)).not.toContain('run_code')
       expect(nativeAssembly.sections.some(section => section.name === 'tools:sdk')).toBe(false)
     } finally {
@@ -394,7 +485,7 @@ describe('the shipped Web composition', () => {
       // stays the preset's choice — minimal mounts no `tool-skill`, so its
       // tool table has no loader even though the global layer is readable.
       expect((await ctx.skills.list({ scope: handle.agent })).map(skill => skill.name)).toContain('dsh-badge')
-      expect(toolNames(ctx, handle.agent)).toEqual(['bash', 'str_replace_editor'])
+      expect(toolNames(ctx, handle.agent)).toEqual(MINIMAL_TOOLS)
     } finally {
       await handle.dispose()
     }
@@ -609,7 +700,7 @@ describe('a delegated child', () => {
       expect(toolNames(ctx, child.agent)).toEqual(toolNames(ctx, parent.agent))
       // The shipped `standard` preset is the whole coding agent; an empty
       // child here is the defect, and equality alone would not catch it.
-      expect(toolNames(ctx, child.agent)).toContain('bash')
+      expect(toolNames(ctx, child.agent)).toContain(SHELL_TOOL)
       expect(child.agent.session.header.agentPreset).toBe('standard')
     } finally {
       await child.dispose()
@@ -726,6 +817,14 @@ describe('authoring a preset on the shipped composition', () => {
     }])
   })
 
+  // A failing copy test otherwise leaves `my-agent` behind, which makes every
+  // retry fail on PresetExistsError before it reaches the assertion again.
+  afterEach(async () => {
+    if ((await authorCtx.agentPresets.list()).some(preset => preset.id === 'my-agent')) {
+      await authorCtx.agentPresets.remove('my-agent')
+    }
+  })
+
   it('refuses to copy over or delete a shipped preset', async () => {
     await expect(authorCtx.agentPresets.copy('minimal', 'standard')).rejects.toThrow(/already exists/)
     await expect(authorCtx.agentPresets.remove('standard')).rejects.toThrow(/ships with the deployment/)
@@ -749,8 +848,9 @@ describe('authoring a preset on the shipped composition', () => {
     expect(preset.description).toBe(source.description)
     expect(await authorCtx.agentPresets.read('my-agent')).toBe(await authorCtx.agentPresets.read('minimal'))
     // Owner-only, in an owner-only directory: a composition is executable
-    // configuration on a machine that may have other users.
-    expect((await stat(preset.path)).mode & 0o777).toBe(0o600)
+    // configuration on a machine that may have other users. Windows exposes
+    // no POSIX owner mode through `stat`, so the mode claim is POSIX-only.
+    if (posixModes) expect((await stat(preset.path)).mode & 0o777).toBe(0o600)
     const handle = await authorCtx.agents.create({
       sessionId: SessionId('preset-authored'),
       setup: agentCtx => authorCtx.agentPresets.mount(agentCtx, 'my-agent').then(() => undefined),
@@ -758,7 +858,7 @@ describe('authoring a preset on the shipped composition', () => {
     try {
       // The same tools the shipped `minimal` composes, from a directory copied
       // through the service into a root outside the installed harness.
-      expect(toolNames(authorCtx, handle.agent)).toEqual(['bash', 'str_replace_editor'])
+      expect(toolNames(authorCtx, handle.agent)).toEqual(MINIMAL_TOOLS)
     } finally {
       await handle.dispose()
     }
@@ -795,7 +895,7 @@ describe('the default preset as a user setting', () => {
       try {
         // `mount()` with no id resolves the effective default. Two tools, not
         // `standard`'s catalog: the setting decided the composition.
-        expect(toolNames(ctx, handle.agent)).toEqual(['bash', 'str_replace_editor'])
+        expect(toolNames(ctx, handle.agent)).toEqual(MINIMAL_TOOLS)
       } finally {
         await handle.dispose()
       }

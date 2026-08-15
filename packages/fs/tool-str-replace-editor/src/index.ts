@@ -7,7 +7,7 @@ import { isAbsolute } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { FsError } from '@deepseek-ai/dsh-fs'
-import type { FsInfo, FsTarget, FsWriteIntent } from '@deepseek-ai/dsh-fs'
+import type { FsDirEntry, FsInfo, FsTarget, FsWriteIntent } from '@deepseek-ai/dsh-fs'
 import { sandboxDenialMarker } from '@deepseek-ai/dsh-sandbox'
 import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
 import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
@@ -189,7 +189,17 @@ async function listDirectory(
   exec: ToolRunContext,
 ): Promise<string> {
   async function visit(dir: FsTarget, depth: number): Promise<string[]> {
-    const entries = await ctx.fs.listDir(dir, exec.signal)
+    let entries: FsDirEntry[] = []
+    try {
+      entries = await ctx.fs.listDir(dir, exec.signal)
+    } catch (error: unknown) {
+      // A nested directory may be unreadable even though the parent listed it
+      // (ACL-protected Windows directories are the common case). Keep the
+      // parent listing useful instead of failing the whole `view`.
+      if (depth === 1 || exec.signal.aborted) throw error
+      if (!(error instanceof FsError) || error.code !== 'FS_PERMISSION_DENIED') throw error
+      return []
+    }
     const rows: string[] = []
     for (const entry of entries.filter(candidate =>
       !candidate.name.startsWith('.')

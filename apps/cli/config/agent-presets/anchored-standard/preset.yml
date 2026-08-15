@@ -1,0 +1,3 @@
+﻿name: 锚定标准模式（实验）
+description: 首请求以 shell+read 锚定，首个持久工具调用或助手回复后开放完整 Standard 工具目录。
+order: 5

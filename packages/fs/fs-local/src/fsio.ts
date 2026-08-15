@@ -302,8 +302,9 @@ export async function listDirectory(target: LocalTarget, signal?: AbortSignal): 
   const result: LocalDirEntry[] = []
   for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
     throwIfAborted(signal, 'list')
+    let childTarget: LocalTarget | undefined
     try {
-      const childTarget = await resolveListedChildTarget(target, entry.name)
+      childTarget = await resolveListedChildTarget(target, entry.name)
       const childInfo = await probe(childTarget.targetKey)
       result.push({
         name: entry.name,
@@ -313,7 +314,15 @@ export async function listDirectory(target: LocalTarget, signal?: AbortSignal): 
         ...(childInfo?.type === 'file' ? { size: childInfo.size } : {}),
       })
     } catch (error: unknown) {
-      throw listingIoError(join(target.displayPath, entry.name), error)
+      if (!isPermissionError(error)) throw listingIoError(join(target.displayPath, entry.name), error)
+      result.push({
+        name: entry.name,
+        type: 'other',
+        target: childTarget ?? {
+          displayPath: join(target.displayPath, entry.name),
+          targetKey: FsTargetKey(join(String(target.targetKey), entry.name)),
+        },
+      })
     }
     throwIfAborted(signal, 'list')
   }

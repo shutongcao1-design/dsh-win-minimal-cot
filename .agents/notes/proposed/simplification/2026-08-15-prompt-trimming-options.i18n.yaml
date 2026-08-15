@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/proposed/simplification/2026-08-15-prompt-trimming-options.md
+2026-08-15-prompt-trimming-options.md: dc04fe5c3c99c20c6b4e06b8d076bea7e0eb1ffd
+2026-08-15-prompt-trimming-options.zh.md: 76b3c874ff8203bae27514e194190a3044a459d6

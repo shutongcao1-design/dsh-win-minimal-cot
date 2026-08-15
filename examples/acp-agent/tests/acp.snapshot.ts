@@ -177,7 +177,11 @@ const SCENARIOS: Scenario[] = [
     recorded: false,
     configPath: FS_CONFIG,
   },
-  { name: 'bash-spill', hasModelTurn: true, recorded: false, configPath: FS_CONFIG },
+  // The authored command runs `node` inside the bash tool. On Windows the
+  // bash tool can resolve to WSL, whose PATH does not necessarily contain the
+  // host Node installation, so keep this scenario POSIX-only like the other
+  // bash-process-semantics scenarios.
+  { name: 'bash-spill', hasModelTurn: true, recorded: false, configPath: FS_CONFIG, posixOnly: true },
   {
     name: 'session-query-spill',
     hasModelTurn: true,

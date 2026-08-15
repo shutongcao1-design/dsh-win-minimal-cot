@@ -103,7 +103,7 @@ describe('the shipped shell composition (real bundle layers)', () => {
 describe('shipped agent presets gate both shell tools by platform', () => {
   const presetRoot = resolve(fileURLToPath(new URL('../package.json', import.meta.url)), '..', 'config', 'agent-presets')
 
-  it.each(['standard', 'code', 'cordis'])('preset %s gates its shell tool rows by platform', (preset) => {
+  it.each(['standard', 'code', 'cordis', 'anchored-standard', 'web-anchored-standard', 'zero-anchored-standard'])('preset %s gates its shell tool rows by platform', (preset) => {
     const entries: unknown = yaml.load(
       readFileSync(join(presetRoot, preset, 'agent.cordis.yml'), 'utf8'),
       { schema: entryListSchema },
@@ -122,16 +122,50 @@ describe('shipped agent presets gate both shell tools by platform', () => {
     }
   })
 
-  it('minimal mounts no shell tool row at all (its shell is the PTY stack)', () => {
+  it('minimal keeps the one-shot bash tool out of its shell surface', () => {
     const entries: unknown = yaml.load(
       readFileSync(join(presetRoot, 'minimal', 'agent.cordis.yml'), 'utf8'),
       { schema: entryListSchema },
     )
     if (!Array.isArray(entries)) throw new TypeError('minimal preset must parse to an entry array')
-    for (const id of ['tool-bash', 'tool-pwsh']) {
+    for (const id of ['tool-bash']) {
       expect(entries.some(entry => (
         typeof entry === 'object' && entry !== null && (entry as Record<string, unknown>).id === id
       )), `${id} must be absent from minimal`).toBe(false)
     }
+  })
+
+  it('minimal gates its PTY shell rows on win32 and falls back to the piped pwsh tool', () => {
+    const entries: unknown = yaml.load(
+      readFileSync(join(presetRoot, 'minimal', 'agent.cordis.yml'), 'utf8'),
+      { schema: entryListSchema },
+    )
+    if (!Array.isArray(entries)) throw new TypeError('minimal preset must parse to an entry array')
+    const persistentShell = entries.find((entry): entry is Record<string, unknown> => (
+      typeof entry === 'object' && entry !== null && (entry as Record<string, unknown>).id === 'persistent-shell'
+    ))
+    if (persistentShell === undefined) throw new TypeError('minimal preset must mount persistent-shell')
+    if (!Array.isArray(persistentShell.config)) throw new TypeError('persistent-shell must be a group')
+    const rows: unknown[] = [...(entries as unknown[]), ...(persistentShell.config as unknown[])]
+    const row = (id: string): Record<string, unknown> => {
+      const found = rows.find((entry): entry is Record<string, unknown> => (
+        typeof entry === 'object' && entry !== null && (entry as Record<string, unknown>).id === id
+      ))
+      if (found === undefined) throw new TypeError(`minimal preset must mount ${id}`)
+      return found
+    }
+    for (const id of ['terminal-bash', 'persistent-bash']) {
+      const found = row(id)
+      expect(found.disabled).toMatchObject({ __jsExpr: expect.any(String) as string })
+      const expression = (found.disabled as { __jsExpr: string }).__jsExpr
+      expect(Boolean(evaluate({ process: { platform: 'win32' } }, expression)), `${id} on win32`).toBe(true)
+      expect(Boolean(evaluate({ process: { platform: 'linux' } }, expression)), `${id} on linux`).toBe(false)
+    }
+    const pwsh = row('tool-pwsh')
+    expect(pwsh.config).toMatchObject({ enableRunInBackground: false })
+    expect(pwsh.disabled).toMatchObject({ __jsExpr: expect.any(String) as string })
+    const pwshExpression = (pwsh.disabled as { __jsExpr: string }).__jsExpr
+    expect(Boolean(evaluate({ process: { platform: 'win32' } }, pwshExpression)), 'tool-pwsh on win32').toBe(false)
+    expect(Boolean(evaluate({ process: { platform: 'linux' } }, pwshExpression)), 'tool-pwsh on linux').toBe(true)
   })
 })

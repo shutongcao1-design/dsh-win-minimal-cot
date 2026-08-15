@@ -55,10 +55,9 @@ export function installReportTool(
     name: 'tool:report',
     order: REPORT_SECTION_ORDER,
     text: 'Deliver your result with the report tool before you finish: call it once with a self-contained '
-      + 'answer. The agent that started you shares your workspace but does not automatically receive your '
-      + 'transcript, tool output, or reasoning, so a closing remark such as "done" leaves it nothing it can '
-      + 'use. Report earlier as well whenever a partial finding changes what that agent should do next; '
-      + 'reporting never ends your turn.',
+      + 'answer. Your parent shares your workspace but does not automatically get your transcript, tool '
+      + 'output, or reasoning, so a closing remark such as "done" leaves it nothing usable. Report earlier '
+      + 'whenever a partial finding changes what your parent should do next; reporting never ends your turn.',
   })
   let disposeTool: () => void
   try {

@@ -1,74 +1,87 @@
-# DeepSeek Harness
+# dsh-win-minimal
 
 [English](README.md) | 中文
 
-DeepSeek Harness（`dsh`）是由 [DeepSeek AI](https://deepseek.com) 开发的开源 agent harness（智能体框架）。
+这是 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的 Windows 优先社区分支。本仓库保留完整 harness 源码，并修改官方 **极简模式（Minimal）**：Windows 上使用单个管道执行的 `pwsh` 工具加 `str_replace_editor`，不需要 Bash PTY，也不需要 WSL。
 
-它采用**一切皆插件**的架构，并由 [Cordis](https://github.com/cordiverse/cordis) 驱动，其设计参见论文 [_A Programming Paradigm for Spatiotemporal Composability_](https://github.com/cordiverse/paper)。
+> 社区项目，不是 DeepSeek 官方产品，不代表 DeepSeek 的认可或背书。
 
-## 开发者预览
+## 效果范围：只有极简模式有该效果
 
-DeepSeek Harness 目前处于 _开发者预览_ 阶段，正在快速迭代。**未来将出现破坏兼容性的变更。**
+本文说明的 **We Let's Think** 思考链效果，只对 **Minimal（极简模式）** 成立。
+
+在本仓库的 Windows 测试环境中（DeepSeek Harness `0.1.0-rc.5`、Node.js 24、原生 Windows、DeepSeek V4 Pro、`reasoningEffort=max`），只有 Minimal 预设稳定表现为 `we` / `let's` 风格的思考链，几乎没有 `let me` 标记。
+
+原因是 Minimal 独有的组合：
+
+- Windows 下 Minimal 只暴露两个工具：`pwsh` 和 `str_replace_editor`。
+- Minimal 使用完整的 minimal persona 提示词，并且不注入运行时上下文快照。
+- Standard、PTC、Code、Cordis 都会暴露更大的工具目录；本仓库中的 anchored 实验预设也会暴露 bootstrap 目录或额外工具。
+
+**不要期待 Standard、PTC、Code、Cordis 或 anchored 实验预设复现该效果。** 以上观察在固定版本下可复现，但不构成对所有模型、所有任务或未来 harness 版本的保证。
+
+## 相对上游的改动
+
+- Windows 极简模式：
+  - `win32` 下禁用 `terminal-bash` 和 `persistent-bash`。
+  - `win32` 下仅启用 `tool-pwsh` 作为唯一的 shell 工具。
+  - `str_replace_editor` 保留为第二个工具。
+  - 关闭后台执行（`enableRunInBackground: false`）。
+  - POSIX 平台行为不变：持久 `bash` 加 `str_replace_editor`。
+- 精简了若干模型可见提示词文本；section 名称、顺序、工具调用方法和接口签名保持不变。
+- `fs-local` 目录列表遇到权限拒绝的子项时，不再让整个父目录列表失败；`str_replace_editor` 的 `view` 对深层不可读目录同样容错。
+- Windows 未开启 Developer Mode 时，symlink 测试会自动跳过。
+- 同步更新了受提示词精简影响的测试与快照。
+
+## 环境要求
+
+- Windows 10/11 原生环境，不要求 WSL
+- Node.js `^22.19.0 || >=24.0.0`
+- pnpm `11.7.0`
+- `PATH` 中存在 PowerShell 7（`pwsh`）
 
 ## 运行
 
-### 通过 `npm` 运行
-
-安装 `Node.js`，然后运行：
-
-```sh
-npx @deepseek-ai/dsh web
-```
-
-该命令会启动 Web UI，默认地址为 `http://127.0.0.1:3080`。详见 [Web UI 指南](docs/user/guide/index.md)。
-
 ### 从源码运行
 
-如需从仓库源码运行：
-
-```sh
-git clone https://github.com/deepseek-ai/deepseek-harness.git
-cd deepseek-harness
+```powershell
+git clone https://github.com/<your-account>/dsh-win-minimal.git
+cd dsh-win-minimal
 pnpm install
 pnpm run build
 pnpm dsh web
 ```
 
-## 社区与支持
+打开 `http://127.0.0.1:3080`，新建空白会话，选择 **极简模式（Minimal）**。不要在已经产生内容的会话中途切换 preset。
 
-- 欢迎通过 [GitHub Discussions](https://github.com/deepseek-ai/deepseek-harness/discussions) 提交反馈或 bug 报告。
-- 为你的插件仓库添加 [`dsh-plugin`](https://github.com/topics/dsh-plugin) 话题，便于被发现。
-- 欢迎加入 DeepSeek Harness 企微群：扫码添加企微小助手并填写入群问卷，完成后小助手会邀请你入群。
+## 验证
 
-<table>
-  <thead>
-    <tr>
-      <th align="center">企微小助手</th>
-      <th align="center">入群问卷</th>
-      <th align="center">微信公众号</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td align="center"><img src="assets/community-wecom-assistant.png" alt="DeepSeek Harness 企微小助手二维码" width="180" height="180"></td>
-      <td align="center"><a href="https://trtgsjkv6r.feishu.cn/share/base/form/shrcnIt5twSVdLGD52KJBckGCgg"><img src="assets/community-wecom-survey.png" alt="DeepSeek Harness 入群问卷二维码" width="180" height="180"></a></td>
-      <td align="center"><img src="assets/community-wechat-official-account.png" alt="DeepSeek Harness 团队微信公众号二维码" width="180" height="180"></td>
-    </tr>
-  </tbody>
-</table>
+新建空白会话并使用 Minimal preset 后发送一条消息：
 
-## 参与贡献
+- 模型应只看到两个工具：`pwsh` 和 `str_replace_editor`。
+- 在 DeepSeek V4 Pro 且 `reasoningEffort=max` 时，首个 reasoning 块应呈现上文描述的 `we` / `let's` 风格。
+- 其他 preset 会暴露更多工具，不应被用来复现这一观察。
 
-参见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+导出 session JSONL 并检查 `request/header` 事件即可确认：Minimal 在整个会话中始终只有一个 shell 工具加 editor。
 
-## 开发
+## 实验预设
 
-请先阅读[开发指南](docs/development.md)与[架构文档](docs/architecture.md)。
+本仓库还包含以下实验预设：
 
-面向 agent：请遵循 [AGENTS.md](AGENTS.md)。
+- `anchored-standard`
+- `web-anchored-standard`
+- `zero-anchored-standard`
+
+它们用于与 [`xiaobright/dsh-anchored-standard`](https://github.com/xiaobright/dsh-anchored-standard) 等方案做对比实验，不改变上面的结论：本文档描述的 We Let's Think 效果仅适用于 Minimal。
+
+## 兼容范围
+
+- 上游版本：DeepSeek Harness `0.1.0-rc.5`
+- 上游提交：`47f943859b`
+- 开发环境：原生 Windows + Node.js `24`
+
+DeepSeek Harness 目前仍是开发者预览版，未来可能出现破坏性变更。升级前应先对照上游改动。
 
 ## 许可证
 
-[MIT](LICENSE)
-
-第三方依赖及其许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+MIT。Fork 自 [`deepseek-ai/deepseek-harness`](https://github.com/deepseek-ai/deepseek-harness)。DeepSeek 原始版权和第三方声明保留在 [`LICENSE`](./LICENSE) 和 [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md)。
